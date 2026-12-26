@@ -1,8 +1,8 @@
 {
 	"name": "email-routing-template-artazzen-org-good",
-	"description": "Route incoming email to a verified destination with an Email Routing Worker.",
+	"description": "Forward unmatched mail from configured domains to one verified inbox.",
 	"cloudflare": {
-		"label": "Email Routing Worker",
+		"label": "Artazzen catch-all Email Worker",
 		"products": [
 			"Workers",
 			"Email Routing"
@@ -10,19 +10,11 @@
 		"categories": [
 			"starter"
 		],
-		"preview_image_url": "https://imagedelivery.net/aQOPkFaRz89mL6wBwASOcA/email-routing-template-preview/public",
-		"preview_icon_url": "https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/7ee998bb-6d98-43ab-dd7f-3f2d85a89c00/public",
-		"publish": true,
+		"publish": false,
 		"docs_url": "https://developers.cloudflare.com/email-service/email-routing/",
 		"bindings": {
-			"ROUTE_ADDRESS": {
-				"description": "The Email Routing address shown on the setup page. Keep it in sync with the top-level addresses configuration."
-			},
 			"FORWARD_TO": {
 				"description": "A verified Email Routing destination address that receives forwarded messages."
-			},
-			"ALLOWED_SENDERS": {
-				"description": "A comma-separated list of sender addresses allowed to use this route."
 			}
 		}
 	},
@@ -37,7 +29,7 @@
 	},
 	"private": true,
 	"scripts": {
-		"cf-typegen": "wrangler types worker-configuration.d.ts --include-runtime false",
+		"cf-typegen": "wrangler types worker-configuration.d.ts --include-runtime false --strict-vars false",
 		"check": "tsc --noEmit && wrangler deploy --dry-run",
 		"deploy": "wrangler deploy",
 		"dev": "wrangler dev",

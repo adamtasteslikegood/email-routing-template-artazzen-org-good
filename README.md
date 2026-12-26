@@ -1,76 +1,62 @@
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/templates/tree/main/email-routing-template)
+# Artazzen catch-all Email Worker
 
-# Email Routing Worker
+Cloudflare sends unmatched mail for `*@artazzen.org` to this Worker. It forwards
+each message to the verified inbox in `FORWARD_TO`. The Worker accepts any
+envelope sender that passes Cloudflare's inbound checks. Enabled named rules
+such as `admin`, `webmaster`, and `allisone` keep priority.
 
-Forward incoming email from approved senders to a verified destination address with Cloudflare Email Routing.
+The Worker only handles email. The starter files in `public/` and `preview.png`
+are excluded from the deployment. Workers.dev and preview URLs are disabled.
 
-<!-- dash-content-start -->
+## Add another Artazzen domain
 
-This starter uses an Email Worker to forward messages from a configurable sender allowlist to one verified destination. Its top-level Wrangler `addresses` configuration creates and maintains the Email Routing rules that invoke the Worker.
+1. Check the domain's MX records and existing catch-all in Cloudflare. Enable
+   [Email Routing](https://developers.cloudflare.com/email-service/email-routing/)
+   for the zone and confirm it is ready. Changing MX records can interrupt
+   delivery to an existing provider. A single MX target of `.` indicates the
+   domain currently declines mail.
+2. Check that the account has verified the destination in `vars.FORWARD_TO`.
+   Keep `artazzen.com` on iCloud while it hosts the destination. The Worker
+   rejects forwarding back into the incoming domain to avoid loops.
+3. Append the new wildcard to the top-level `addresses` list in
+   [wrangler.jsonc](./wrangler.jsonc). For example, to add `.art` while
+   retaining `.org`, use the following setting.
 
-The Worker rejects messages from unapproved senders and fails closed when its destination or allowlist is missing.
+   ```jsonc
+   "addresses": ["*@artazzen.org", "*@artazzen.art"]
+   ```
 
-It uses [Email Routing](https://developers.cloudflare.com/email-service/email-routing/) for inbound delivery, a [Workers email handler](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/) for forwarding decisions, and [Workers Assets](https://developers.cloudflare.com/workers/static-assets/) for the setup page.
+4. Run the checks and deploy below. Review the proposed routing changes.
+   Removing an entry can remove a managed rule. Adding a domain with an
+   existing catch-all can replace that rule. Check the live rules after
+   deployment, even if the Worker upload succeeded.
 
-<!-- dash-content-end -->
+All listed domains share one destination. To use a different inbox for another
+domain, use a separate Wrangler config with a unique Worker name, its own
+`addresses` list and its own verified `FORWARD_TO`. Wrangler applies the
+[top-level addresses list](https://developers.cloudflare.com/email-service/configuration/email-routing-addresses/#configure-rules-with-wrangler)
+across environments.
 
-![Email Routing Worker setup page](./preview.png)
+## Check and deploy
 
-## How it works
-
-1. Email Routing receives a message for an address declared in `wrangler.jsonc`.
-2. The Worker compares the SMTP envelope sender with `ALLOWED_SENDERS`.
-3. Approved messages are forwarded to `FORWARD_TO`; all other messages are rejected.
-
-The template uses TypeScript without an application framework. Its `ASSETS` binding serves the static setup page, while the email event handler processes incoming messages.
-
-## Prerequisites
-
-- A domain on Cloudflare with Email Routing enabled.
-- A verified Email Routing destination address.
-
-## Configure the Worker
-
-Set these variables in `wrangler.jsonc` or during deployment:
-
-- `ROUTE_ADDRESS`: The Email Routing address shown on the setup page. Keep it in sync with the top-level `addresses` configuration.
-- `FORWARD_TO`: The verified destination that receives forwarded messages.
-- `ALLOWED_SENDERS`: A comma-separated list of sender addresses allowed to use the route.
-
-Then uncomment the top-level `addresses` section in `wrangler.jsonc` and replace its example address:
-
-```jsonc
-"addresses": ["support@company.example"]
-```
-
-Use `"*@company.example"` instead to route every otherwise-unmatched address on a domain to this Worker.
-
-The setup page displays `ROUTE_ADDRESS` and `FORWARD_TO`, and indicates whether an allowlist exists without exposing its contents. It also warns while any email setting still contains example data.
-
-The `addresses` field is managed by Wrangler. On deployment, Wrangler reconciles Email Routing rules for this Worker with the configured list. Review destructive changes carefully before accepting them.
-
-## Develop locally
+Use Node.js 22 or later and a Cloudflare account with access to the Worker and
+the target zones. Run these commands in the template directory.
 
 ```sh
-npm install
-npm run dev
-```
-
-The local HTTP page shows setup guidance. To test incoming email handling, use the Email Routing local-development instructions in the [Cloudflare documentation](https://developers.cloudflare.com/email-service/local-development/routing/).
-
-A live preview is provisioned during template review at [email-routing-template.templates.workers.dev](https://email-routing-template.templates.workers.dev).
-
-## Test
-
-```sh
+npm ci
+npm run cf-typegen
 npm test
 npm run check
-```
-
-## Deploy
-
-```sh
+npx wrangler whoami
 npm run deploy
+npx wrangler email routing rules list artazzen.org
 ```
 
-After deployment, send a message from an address in `ALLOWED_SENDERS` to one of the configured routing addresses.
+Repeat the rules check for every new domain. Confirm the catch-all is enabled
+and points to the intended Worker. Confirm that named routes are unchanged.
+
+For a [local email simulation](https://developers.cloudflare.com/email-service/observability/local-development/routing/),
+run `npm run dev -- --local` and post a sample message to
+`/cdn-cgi/local/email`. Wrangler prints the simulated destination. To verify
+live delivery, send from an independent mailbox to a fresh, unlisted address
+and check both the Email Routing activity log and the destination inbox.

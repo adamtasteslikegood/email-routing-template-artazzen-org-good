@@ -13,6 +13,5 @@
 			"./worker-configuration.d.ts"
 		]
 	},
-	"include": ["src/**/*.ts", "worker-configuration.d.ts"],
-	"exclude": ["test", "vitest.config.ts"]
+	"include": ["src/**/*.ts", "test/**/*.ts", "worker-configuration.d.ts"]
 }

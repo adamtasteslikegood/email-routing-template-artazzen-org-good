@@ -1,141 +1,66 @@
-import { SELF } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import worker, { handleEmail } from "../src/index";
+import worker from "../src/index";
 
-type TestEnv = Omit<Env, "ALLOWED_SENDERS" | "FORWARD_TO" | "ROUTE_ADDRESS"> & {
-	ALLOWED_SENDERS: string;
-	FORWARD_TO: string;
-	ROUTE_ADDRESS: string;
-};
-
-function createMessage(from = "trusted@partner.example") {
-	const forward = vi.fn<ForwardableEmailMessage["forward"]>();
-	const setReject = vi.fn<ForwardableEmailMessage["setReject"]>();
-
+function incoming(to: string, from = "someone@outside.example") {
 	return {
-		message: {
-			from,
-			to: "support@company.example",
-			forward,
-			setReject,
-		} as unknown as ForwardableEmailMessage,
-		forward,
-		setReject,
-	};
+		from,
+		to,
+		forward: vi
+			.fn<ForwardableEmailMessage["forward"]>()
+			.mockResolvedValue({ messageId: "test" }),
+		setReject: vi.fn<ForwardableEmailMessage["setReject"]>(),
+	} as unknown as ForwardableEmailMessage;
 }
 
-function createEnv(overrides: Partial<TestEnv> = {}): Env {
-	return {
-		ASSETS: {} as Fetcher,
-		ALLOWED_SENDERS: "trusted@partner.example",
-		FORWARD_TO: "owner@mailbox.example",
-		ROUTE_ADDRESS: "support@company.example",
-		...overrides,
-	} as TestEnv as Env;
-}
+describe("Email Routing catch-all", () => {
+	it.each([
+		["unlisted@artazzen.org", "first@outside.example"],
+		["artist+studio@ARTAZZEN.ORG", "second@example.net"],
+		["bounces@artazzen.org", ""],
+	])("forwards %s regardless of envelope sender", async (to, from) => {
+		const message = incoming(to, from);
+		await worker.email(message, env);
 
-function htmlAssets(html: string): Fetcher {
-	return {
-		fetch: vi.fn(() =>
-			Promise.resolve(
-				new Response(html, { headers: { "Content-Type": "text/html" } }),
-			),
-		),
-	} as unknown as Fetcher;
-}
-
-describe("Email Routing Worker", () => {
-	it("serves setup guidance", async () => {
-		const response = await SELF.fetch("https://example.com");
-
-		expect(response.status).toBe(200);
-		expect(response.headers.get("content-type")).toContain("text/html");
-		const html = await response.text();
-		expect(html).toContain("Email Routing starter");
-		expect(html).toContain("configuration-warning");
+		expect(message.forward).toHaveBeenCalledExactlyOnceWith(env.FORWARD_TO);
+		expect(message.setReject).not.toHaveBeenCalled();
 	});
 
-	it("renders configured addresses without exposing the allowlist", async () => {
-		const response = await worker.fetch(
-			new Request("https://worker.test/"),
-			createEnv({
-				ALLOWED_SENDERS: "private-sender@test.invalid",
-				ASSETS: htmlAssets(`
-					<span id="route-address"></span>
-					<span id="forward-to"></span>
-					<span id="allowed-senders-state"></span>
-					<div id="configuration-warning">Configure</div>
-				`),
-				FORWARD_TO: "destination@test.invalid",
-				ROUTE_ADDRESS: "support@test.invalid",
-			}),
-		);
-		const html = await response.text();
+	it("works with another routed domain and verified inbox", async () => {
+		const message = incoming("gallery@artazzen.art");
+		await worker.email(message, { FORWARD_TO: "  art@inbox.example " });
 
-		expect(html).toContain("support@test.invalid");
-		expect(html).toContain("destination@test.invalid");
-		expect(html).toContain("Configured");
-		expect(html).not.toContain("private-sender@test.invalid");
-		expect(html).not.toContain("configuration-warning");
+		expect(message.forward).toHaveBeenCalledExactlyOnceWith("art@inbox.example");
 	});
 
-	it("forwards email from an allowed sender", async () => {
-		const { message, forward, setReject } = createMessage();
+	it.each([undefined, "", "   ", "missing-domain", "a@example.org,b@example.org"])(
+		"rejects invalid forwarding configuration (%s)",
+		async (destination) => {
+			const message = incoming("unlisted@artazzen.org");
+			await worker.email(message, { FORWARD_TO: destination } as Env);
 
-		await handleEmail(message, createEnv());
+			expect(message.setReject).toHaveBeenCalledOnce();
+			expect(message.forward).not.toHaveBeenCalled();
+		},
+	);
 
-		expect(forward).toHaveBeenCalledWith("owner@mailbox.example");
-		expect(setReject).not.toHaveBeenCalled();
-	});
+	it("rejects a route back into the destination domain", async () => {
+		const message = incoming("another@INBOX.example");
+		await worker.email(message, { FORWARD_TO: "owner@inbox.example" });
 
-	it("normalizes comma-separated sender addresses", async () => {
-		const { message, forward } = createMessage("SECOND@EXAMPLE.COM");
-
-		await handleEmail(
-			message,
-			createEnv({
-				ALLOWED_SENDERS: " first@example.com, second@example.com ",
-			}),
-		);
-
-		expect(forward).toHaveBeenCalledOnce();
-	});
-
-	it("rejects email from an unknown sender", async () => {
-		const { message, forward, setReject } = createMessage(
-			"unknown@example.com",
-		);
-
-		await handleEmail(message, createEnv());
-
-		expect(setReject).toHaveBeenCalledWith("Sender is not allowed");
-		expect(forward).not.toHaveBeenCalled();
-	});
-
-	it("rejects email when the destination is missing", async () => {
-		const { message, forward, setReject } = createMessage();
-
-		await handleEmail(message, createEnv({ FORWARD_TO: " " }));
-
-		expect(setReject).toHaveBeenCalledWith("Email routing is not configured");
-		expect(forward).not.toHaveBeenCalled();
-	});
-
-	it("rejects email when the sender allowlist is empty", async () => {
-		const { message, forward, setReject } = createMessage();
-
-		await handleEmail(message, createEnv({ ALLOWED_SENDERS: " , " }));
-
-		expect(setReject).toHaveBeenCalledWith("Email routing is not configured");
-		expect(forward).not.toHaveBeenCalled();
+		expect(message.setReject).toHaveBeenCalledOnce();
+		expect(message.forward).not.toHaveBeenCalled();
 	});
 
 	it("propagates forwarding failures", async () => {
-		const { message, forward } = createMessage();
-		forward.mockRejectedValue(new Error("forward failed"));
+		const message = incoming("unlisted@artazzen.org");
+		vi.mocked(message.forward).mockRejectedValue(new Error("forward failed"));
 
-		await expect(handleEmail(message, createEnv())).rejects.toThrow(
-			"forward failed",
-		);
+		await expect(worker.email(message, env)).rejects.toThrow("forward failed");
+		expect(message.forward).toHaveBeenCalledOnce();
+	});
+
+	it("exposes no HTTP setup page", () => {
+		expect(worker).not.toHaveProperty("fetch");
 	});
 });
